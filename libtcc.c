@@ -737,6 +737,16 @@ LIBTCCAPI TCCState *tcc_new(void)
     s->nocommon = 1;
     s->warn_implicit_function_declaration = 1;
     s->ms_extensions = 1;
+    /* OxideBSD (see CLAUDE.md's TinyCC section): default to static linking always, not just when
+       the user remembers to pass -static. elf.rs has zero PT_INTERP/dynamic-relocation support at
+       all, so a dynamically-linked executable can never be valid output on this target -- one
+       produced by a bare `tcc file.c` (no -static) has every PLT/GOT slot left at its
+       zero-initialized default (no dynamic loader ever runs to populate them), so any indirect
+       call through one jumps straight to address 0 the moment it's first reached, an
+       INSTRUCTION_FETCH page fault at VirtAddr(0x0) -- found live testing exactly this. The
+       explicit -static flag (TCC_OPTION_static in this file's own option parser) still sets this
+       same field; it's now always a no-op rather than required. */
+    s->static_link = 1;
 
 #ifdef CHAR_IS_UNSIGNED
     s->char_is_unsigned = 1;
