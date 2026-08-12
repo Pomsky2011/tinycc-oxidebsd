@@ -1079,9 +1079,29 @@ ST_FUNC void build_got_entries(TCCState *s1)
             }
 
 #ifdef TCC_TARGET_X86_64
+            /* OxideBSD (see CLAUDE.md's TinyCC section): originally `(visibility != DEFAULT ||
+               binding == LOCAL)` only -- extended with `|| s1->static_link` to *also* skip PLT/
+               GOT indirection for every ordinary default-visibility global call once the whole
+               link is `-static`, not just hidden/local ones. Found live: a real, reproducible
+               crash chasing this down through raw ELF/GOT/PLT byte dumps of a genuine on-target
+               `tcc -static -o hello.elf hello.c` build -- printf's own internal call chain into
+               other musl object files (malloc, memcpy, ...) went through real PLT stubs even
+               under `-static`, and `relocate_plt`'s own GOT/PLT delta computation produced a
+               `jmp *[rip+X]` landing back inside the PLT/text region instead of the real `.got`
+               section in the data segment, faulting with a real `#GP`. PLT/lazy-binding has no
+               meaning at all without a dynamic loader to ever populate a GOT slot the *first*
+               time a function is actually called (this target has none -- `elf.rs`'s own loader
+               has zero `PT_INTERP`/relocation-processing support, by design). Every *other*
+               static link in this whole project (BusyBox, musl-smoke, ...) already gets this
+               exact behavior for free from real GNU ld, which unconditionally resolves a static
+               link's own calls directly and never emits PLT stubs at all -- this makes tcc do
+               the same, rather than trying to make its own PLT/GOT machinery correct for a case
+               (fully static, no dynamic loader ever) that structurally has no PLT/GOT indirection
+               to perform in the first place. */
             if ((type == R_X86_64_PLT32 || type == R_X86_64_PC32) &&
                 (ELFW(ST_VISIBILITY)(sym->st_other) != STV_DEFAULT ||
-		 ELFW(ST_BIND)(sym->st_info) == STB_LOCAL)) {
+		 ELFW(ST_BIND)(sym->st_info) == STB_LOCAL ||
+		 s1->static_link)) {
                 rel->r_info = ELFW(R_INFO)(sym_index, R_X86_64_PC32);
                 continue;
             }

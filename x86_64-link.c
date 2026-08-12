@@ -12,7 +12,33 @@
 
 #define R_NUM       R_X86_64_NUM
 
-#define ELF_START_ADDR 0x400000
+/* OxideBSD (see CLAUDE.md's TinyCC section): the real Linux default (0x400000, 4 MiB) sits well
+ * below this kernel's own required floor for any user ELF's load address (0x4000000, 64 MiB --
+ * lower addresses collide with the kernel image/heap/phys-mem-offset window/bootloader's own
+ * identity-mapped low memory; see userland/ring3-smoke/linker.ld's doc comment for the full story
+ * and how to re-derive it). Picked so a real, on-target `tcc -static -o out in.c` (or a bare `tcc
+ * in.c`, no explicit -Ttext=) produces a runnable binary with no special flag needed, the same way
+ * every other program on this kernel already works. Found live: a first real on-target compile
+ * produced a `hello.elf` that failed to execve at all until this was fixed.
+ *
+ * A first attempt picked 0x100000000 (4 GiB), reasoning only about avoiding collisions with other
+ * mapped regions -- wrong, found live via a second real bug: tcc's own R_X86_64_PC32/PLT32
+ * relocation handling (this file's own `plt32pc32` case) requires every relocation site-to-target
+ * distance to fit a *signed 32-bit* displacement (+-2 GiB), including references to an unresolved
+ * weak symbol, which default to address 0 -- at a 4 GiB base, `0 - ~4GiB` already exceeds that
+ * range regardless of how small the actual program is, so *every* real build failed
+ * `tcc: error: internal error: relocation failed`, not just a large one. The real constraint this
+ * address has to satisfy is therefore "stay within ~2 GiB of address 0", not just "don't overlap a
+ * mapped region" -- and `src/module.rs`'s own module region
+ * (`MODULE_VA_BASE=0x10000000`..`MODULE_REGION_CEILING=0x80000000`, 256 MiB-2 GiB, kernel-mapped in
+ * every process's own page tables) already claims most of that budget, leaving
+ * `[0x4000000, 0x10000000)` (64-256 MiB, the same window this project's own userland/BusyBox
+ * binaries already live in) as the only genuinely safe range. `0xc000000` (192 MiB) continues right
+ * past every address this project's own build.rs has already claimed there as of this writing
+ * (0x4000000-0xbd00000), leaving a real 64 MiB of headroom below the module ceiling -- far more
+ * than a single on-target-compiled C program plausibly needs, and (unlike the first attempt) a
+ * bound this file's own relocation code can actually satisfy. */
+#define ELF_START_ADDR 0xc000000
 #define ELF_PAGE_SIZE  0x200000
 
 #define PCRELATIVE_DLLPLT 1
